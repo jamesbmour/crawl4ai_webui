@@ -6,15 +6,18 @@ import csv
 import difflib
 import io
 import json
+import time
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from ..core import jobs, storage
-from ..core.settings import ARTIFACTS_DIR
+from ..core import insights, jobs, storage
+from ..core.settings import ARTIFACTS_DIR, DATA_DIR
+from ..models.schemas import CleanupRequest, JobPatch
 
 router = APIRouter()
 
@@ -34,6 +37,60 @@ async def get_job(job_id: str):
         raise HTTPException(404, "Job not found")
     job["running"] = jobs.is_running(job_id)
     return job
+
+
+@router.patch("/jobs/{job_id}")
+async def rename_job(job_id: str, body: JobPatch):
+    if await storage.get_job(job_id) is None:
+        raise HTTPException(404, "Job not found")
+    await storage.update_job(job_id, label=(body.label or "").strip() or None)
+    return await get_job(job_id)
+
+
+@router.post("/jobs/cleanup")
+async def cleanup_jobs(body: CleanupRequest):
+    """Delete finished jobs older than N days (dry_run only counts them)."""
+    ids = await storage.finished_jobs_before(time.time() - body.older_than_days * 86400, body.keep_named)
+    if not body.dry_run:
+        for job_id in ids:
+            await storage.delete_job(job_id)
+    return {"count": len(ids), "deleted": not body.dry_run}
+
+
+def _disk_usage() -> int:
+    return sum(p.stat().st_size for p in DATA_DIR.rglob("*") if p.is_file())
+
+
+@router.get("/stats")
+async def get_stats(days: int = Query(14, ge=1, le=90)):
+    today = date.today()
+    data = await storage.stats([(today - timedelta(days=n)).isoformat() for n in range(days - 1, -1, -1)])
+    data["running"] = jobs.running_count()
+    data["storage_bytes"] = await asyncio.to_thread(_disk_usage)
+    return data
+
+
+async def _pages(job_id: str) -> list[dict[str, Any]]:
+    if await storage.get_job(job_id) is None:
+        raise HTTPException(404, "Job not found")
+    return await storage.get_page_fields(job_id)
+
+
+@router.get("/jobs/{job_id}/audit")
+async def audit_job(job_id: str):
+    """Broken links, missing metadata, duplicates and thin pages in one job."""
+    return insights.audit(await _pages(job_id))
+
+
+@router.get("/jobs/{job_id}/compare/{other_id}")
+async def compare_jobs(job_id: str, other_id: str):
+    """Pages added, removed, changed or newly failing between two runs (older → newer)."""
+    first, second = await storage.get_job(job_id), await storage.get_job(other_id)
+    if first is None or second is None:
+        raise HTTPException(404, "Job not found")
+    old, new = sorted((first, second), key=lambda job: job["created_at"])
+    report = insights.compare_runs(await _pages(old["id"]), await _pages(new["id"]))
+    return {"base": {k: old[k] for k in ("id", "created_at")}, "target": {k: new[k] for k in ("id", "created_at")}, **report}
 
 
 @router.get("/jobs/{job_id}/results")
@@ -176,6 +233,27 @@ _EXPORT_TYPES = {
     "csv": "text/csv; charset=utf-8",
 }
 _CSV_FIELDS = ["index", "url", "success", "status_code", "depth", "score", "title", "markdown_length", "error_message"]
+
+
+# Registered before export.{fmt}, which would otherwise match this path first.
+@router.get("/jobs/{job_id}/export.chunks.jsonl")
+async def export_chunks(job_id: str, max_chars: int = Query(2000, ge=200, le=20000)):
+    """Heading-aware markdown chunks, one JSON object per line, for RAG ingestion."""
+    lines = []
+    for page in await _pages(job_id):
+        text = page["fit_markdown"] or page["markdown"]
+        if not page["success"] or not text:
+            continue
+        for n, (heading, chunk) in enumerate(insights.chunk_markdown(text, max_chars)):
+            lines.append(json.dumps({
+                "id": f"{job_id}-{page['index']}-{n}", "url": page["url"], "title": page["title"],
+                "heading": heading, "chunk": n, "text": chunk,
+            }) + "\n")
+    return Response(
+        "".join(lines),
+        media_type="application/x-ndjson",
+        headers={"Content-Disposition": f'attachment; filename="crawl_{job_id}_chunks.jsonl"'},
+    )
 
 
 @router.get("/jobs/{job_id}/export.{fmt}")

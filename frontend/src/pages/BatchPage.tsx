@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLocation } from "react-router-dom";
 import { Download, Layers, Loader2, Play, SlidersHorizontal } from "lucide-react";
 import { prune, type SlimResult } from "../lib/api";
 import { BATCH_FIELDS, DEFAULT_BATCH_URLS, RATE_LIMIT_FIELDS, configForMode } from "../lib/config";
@@ -11,7 +12,10 @@ import { updateSettings, useCrawlSettings } from "../components/useCrawlSettings
 import { useJob } from "../components/useJob";
 
 export default function BatchPage() {
-  const [urlText, setUrlText] = useState(() => DEFAULT_BATCH_URLS.join("\n"));
+  const location = useLocation();
+  const [urlText, setUrlText] = useState(
+    () => ((location.state as { urls?: string[] } | null)?.urls ?? DEFAULT_BATCH_URLS).join("\n")
+  );
   const { settings, ready } = useCrawlSettings();
   const [selected, setSelected] = useState<SlimResult | null>(null);
   const [startError, setStartError] = useState<string | null>(null);

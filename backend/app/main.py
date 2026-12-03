@@ -1,6 +1,7 @@
 """Crawl4AI Web UI — FastAPI application."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import ask, crawl, extraction, jobs_api, library, seed, settings_api
+from .api import ask, crawl, extraction, jobs_api, library, schedules, seed, settings_api
 from .core import crawler_pool, storage
 from .core.settings import ensure_dirs
 
@@ -20,7 +21,9 @@ FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 async def lifespan(app: FastAPI):
     ensure_dirs()
     await storage.get_db()
+    scheduler = asyncio.create_task(schedules.run_forever())
     yield
+    scheduler.cancel()
     await crawler_pool.close_all()
     await storage.close_db()
 
@@ -41,6 +44,7 @@ app.include_router(extraction.router, prefix="/api")
 app.include_router(ask.router, prefix="/api")
 app.include_router(library.router, prefix="/api")
 app.include_router(settings_api.router, prefix="/api")
+app.include_router(schedules.router, prefix="/api")
 
 
 @app.get("/api/health")

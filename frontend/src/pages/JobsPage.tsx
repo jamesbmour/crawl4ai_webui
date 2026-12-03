@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { api } from "../lib/api";
+import { jobTarget } from "../components/JobTools";
 import { StatusBadge } from "../components/shared";
 
 export default function JobsPage() {
@@ -34,15 +35,10 @@ export default function JobsPage() {
     return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${(s % 60).toFixed(0)}s`;
   };
 
-  const label = (j: any) => {
-    const p = j.payload ?? {};
-    return p.url ?? p.start_url ?? (Array.isArray(p.urls) ? `${p.urls.length} URLs` : "");
-  };
-
   const needle = query.trim().toLowerCase();
   const shown = jobs.filter((j) => {
     const p = j.payload ?? {};
-    const text = [j.id, p.url, p.start_url, p.query, ...(Array.isArray(p.urls) ? p.urls : [])].join(" ").toLowerCase();
+    const text = [j.id, j.label, j.schedule_name, p.url, p.start_url, p.query, ...(Array.isArray(p.urls) ? p.urls : [])].join(" ").toLowerCase();
     return (!status || j.status === status) && (!type || j.type === type) && text.includes(needle);
   });
   // Only jobs still visible count as selected, so a filter never hides what gets deleted.
@@ -77,8 +73,8 @@ export default function JobsPage() {
         <input
           type="search"
           className="input max-w-xs"
-          aria-label="Filter jobs by URL or ID"
-          placeholder="Filter by URL or job ID…"
+          aria-label="Filter jobs by name, URL or ID"
+          placeholder="Filter by name, URL or job ID…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -140,8 +136,10 @@ export default function JobsPage() {
                   </Link>
                 </td>
                 <td className="px-3 py-2 text-zinc-300 capitalize">{j.type}</td>
-                <td className="px-3 py-2 text-zinc-400 truncate max-w-[280px]" title={label(j)}>
-                  {label(j)}
+                <td className="px-3 py-2 max-w-[280px]" title={jobTarget(j)}>
+                  {j.label && <span className="block truncate text-zinc-100">{j.label}</span>}
+                  <span className="block truncate text-zinc-400">{jobTarget(j)}</span>
+                  {j.schedule_name && <span className="block truncate text-xs text-zinc-500">Repeats: {j.schedule_name}</span>}
                 </td>
                 <td className="px-3 py-2 text-zinc-400">
                   {j.completed_urls}

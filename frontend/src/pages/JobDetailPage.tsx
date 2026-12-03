@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, ChevronDown, Download, RotateCw } from "lucide-react";
-import { api, isTerminalJobStatus, streamJob, type SlimResult } from "../lib/api";
+import { ArrowLeft, ChevronDown, Download, PencilLine, RotateCw } from "lucide-react";
+import { api, isTerminalJobStatus, prune, streamJob, type SlimResult } from "../lib/api";
+import { normalizeConfig } from "../lib/config";
 import { CrawlProgress } from "../components/CrawlProgress";
 import { JsonBlock } from "../components/JsonBlock";
+import { ApiSnippets, CompareRuns, JobName, ScheduleMenu, SiteAudit } from "../components/JobTools";
 import { ResultPreview } from "../components/ResultPreview";
 import { ErrorBanner, ResultsTable, StatusBadge } from "../components/shared";
+import { updateSettings, useCrawlSettings } from "../components/useCrawlSettings";
 import { useJobCancellation } from "../components/useJob";
 
 const RERUN_ENDPOINTS: Record<string, string> = {
@@ -15,11 +18,15 @@ const RERUN_ENDPOINTS: Record<string, string> = {
   adaptive: "/adaptive",
 };
 
+// Pages whose form can be refilled from a job ("Edit & re-run").
+const EDIT_PAGES: Record<string, string> = { scrape: "/", batch: "/batch", deep: "/deep" };
+
 const EXPORTS = [
   ["zip", "ZIP archive", "Results and every artifact"],
   ["md", "Markdown", "All pages in one file"],
   ["jsonl", "JSON Lines", "One page per line"],
   ["csv", "CSV", "Page index for spreadsheets"],
+  ["chunks.jsonl", "RAG chunks", "Heading-aware chunks, one per line"],
 ];
 
 export default function JobDetailPage() {
@@ -36,6 +43,8 @@ export default function JobDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [rerunning, setRerunning] = useState(false);
   const cancellation = useJobCancellation(jobId, !!job?.running && !isTerminalJobStatus(job.status));
+  // Loaded before "Edit & re-run" may replace the shared settings, so a late load can't undo it.
+  const { ready: settingsReady } = useCrawlSettings();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,6 +113,17 @@ export default function JobDetailPage() {
     }
   };
 
+  const openInEditor = () => {
+    if (!window.confirm("Load this job's URL and settings into the crawl form? Your current crawl settings will be replaced.")) return;
+    const { url, urls, config, dispatcher, ...deepOptions } = job.payload;
+    updateSettings({
+      config: normalizeConfig(prune(config)),
+      ...(job.type === "batch" ? { batch: prune(dispatcher) ?? {} } : {}),
+      ...(job.type === "deep" ? { deep: prune(deepOptions) ?? {} } : {}),
+    });
+    navigate(EDIT_PAGES[job.type], { state: { url, urls } });
+  };
+
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center gap-3">
@@ -111,12 +131,24 @@ export default function JobDetailPage() {
           <ArrowLeft size={16} />
         </Link>
         <div className="min-w-0 flex-1">
-          <h1 className="page-title font-mono">{job.id}</h1>
-          <p className="text-sm text-zinc-500 capitalize">
-            {job.type} · {new Date(job.created_at * 1000).toLocaleString()}
+          <JobName job={job} onRenamed={setJob} />
+          <p className="text-sm text-zinc-500">
+            <span className="capitalize">{job.type}</span> · {new Date(job.created_at * 1000).toLocaleString()}
+            {job.label && <> · <span className="font-mono">{job.id}</span></>}
+            {job.schedule_name && <> · repeats via <Link className="text-accent hover:underline" to="/schedules">{job.schedule_name}</Link></>}
           </p>
         </div>
         {!showProgress && <StatusBadge status={job.status} />}
+        {EDIT_PAGES[job.type] && !job.running && (
+          <button
+            className="btn-secondary !py-1.5 text-xs"
+            disabled={!settingsReady}
+            title="Open this job's URL and settings in the crawl form to change and run again"
+            onClick={openInEditor}
+          >
+            <PencilLine size={14} /> Edit & re-run
+          </button>
+        )}
         {RERUN_ENDPOINTS[job.type] && !job.running && (
           <button
             className="btn-secondary !py-1.5 text-xs"
@@ -140,6 +172,7 @@ export default function JobDetailPage() {
             <RotateCw size={14} /> Retry {failedUrls.length} failed
           </button>
         )}
+        {RERUN_ENDPOINTS[job.type] && !job.schedule_id && <ScheduleMenu jobId={job.id} />}
         <details className="relative">
           <summary className="btn-secondary cursor-pointer list-none !py-1.5 text-xs [&::-webkit-details-marker]:hidden">
             <Download size={14} aria-hidden="true" /> Export <ChevronDown size={13} aria-hidden="true" />
@@ -188,12 +221,18 @@ export default function JobDetailPage() {
         <ResultsTable results={results} onSelect={(r) => setSelected(r.index)} selected={selected} showDepth={showDepth} />
       )}
 
+      {results.length > 1 && !job.running && <SiteAudit jobId={jobId} onSelect={setSelected} />}
+
+      {!job.running && <CompareRuns job={job} onSelect={setSelected} />}
+
       {selected !== null && <ResultPreview jobId={jobId} index={selected} />}
 
       <details className="card p-4">
         <summary className="text-sm font-semibold text-zinc-300 cursor-pointer">Request payload</summary>
         <JsonBlock data={job.payload} />
       </details>
+
+      {RERUN_ENDPOINTS[job.type] && <ApiSnippets endpoint={RERUN_ENDPOINTS[job.type]} payload={job.payload} />}
     </div>
   );
 }

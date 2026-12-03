@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { HashRouter, Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import {
-  Braces, Bug, Compass, Globe, Layers, ListTodo, Menu,
+  Braces, Bug, CalendarClock, Compass, Globe, LayoutDashboard, Layers, ListTodo, Menu,
   MessageCircleQuestion, ScanSearch, Search, Settings, Sparkles, X,
 } from "lucide-react";
 
@@ -15,6 +15,8 @@ const AskPage = lazy(() => import("./pages/AskPage"));
 const JobsPage = lazy(() => import("./pages/JobsPage"));
 const JobDetailPage = lazy(() => import("./pages/JobDetailPage"));
 const SearchPage = lazy(() => import("./pages/SearchPage"));
+const OverviewPage = lazy(() => import("./pages/OverviewPage"));
+const SchedulesPage = lazy(() => import("./pages/SchedulesPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 
 const NAV = [
@@ -38,7 +40,9 @@ const NAV = [
   {
     label: "Workspace",
     items: [
+      { to: "/overview", label: "Overview", icon: LayoutDashboard },
       { to: "/jobs", label: "Jobs", icon: ListTodo },
+      { to: "/schedules", label: "Schedules", icon: CalendarClock },
       { to: "/search", label: "Search", icon: Search },
       { to: "/settings", label: "Settings", icon: Settings },
     ],
@@ -110,6 +114,8 @@ function Studio() {
             <Route path="/jobs" element={<JobsPage />} />
             <Route path="/jobs/:jobId" element={<JobDetailPage key={pathname} />} />
             <Route path="/search" element={<SearchPage />} />
+            <Route path="/overview" element={<OverviewPage />} />
+            <Route path="/schedules" element={<SchedulesPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
         </Suspense>

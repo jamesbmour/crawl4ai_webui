@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
+import { useLocation } from "react-router-dom";
 import { Bug, Loader2, Play, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { prune, type SlimResult } from "../lib/api";
 import { CRAWL4AI_DOCS_URL, DEEP_FIELDS, FILTER_FIELDS, FILTER_TYPES, configForMode, withDefaults } from "../lib/config";
@@ -13,7 +14,8 @@ import { useJob } from "../components/useJob";
 type Filter = Record<string, any>;
 
 export default function DeepCrawlPage() {
-  const [url, setUrl] = useState(CRAWL4AI_DOCS_URL);
+  const location = useLocation();
+  const [url, setUrl] = useState<string>(() => (location.state as { url?: string } | null)?.url ?? CRAWL4AI_DOCS_URL);
   const { settings, ready } = useCrawlSettings();
   const [selected, setSelected] = useState<SlimResult | null>(null);
   const [startError, setStartError] = useState<string | null>(null);

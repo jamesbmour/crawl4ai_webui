@@ -37,6 +37,14 @@ port `8742`.
 | `GET` | `/api/jobs/{id}/artifacts/{index}/{name}` | Download one artifact |
 | `GET` | `/api/jobs/{id}/export.zip` | Export a whole job as a ZIP |
 | `GET` | `/api/jobs/{id}/export.{md,jsonl,csv}` | Export a whole job as one file |
+| `GET` | `/api/jobs/{id}/export.chunks.jsonl` | Heading-aware markdown chunks for RAG |
+| `PATCH` | `/api/jobs/{id}` | Name (label) a job |
+| `GET` | `/api/jobs/{id}/audit` | Broken links, missing metadata, duplicates, thin pages |
+| `GET` | `/api/jobs/{id}/compare/{other}` | Pages added/removed/changed between two runs |
+| `POST` | `/api/jobs/cleanup` | Delete finished jobs older than N days |
+| `GET` | `/api/stats` | Workspace totals, daily activity, top sites, storage |
+| `GET` | `/api/schedules` · `POST` · `PATCH/DELETE /{id}` · `POST /{id}/run` | Recurring re-crawls |
+| `POST` | `/api/settings/webhook/test` | Send a test event to the saved webhook |
 | `GET` | `/api/schemas` · `POST` · `GET/PUT/DELETE /{id}` | Schema library CRUD |
 | `GET` | `/api/profiles` · `POST` · `GET/PUT/DELETE /{id}` | Config profile CRUD |
 | `GET` | `/api/settings` · `PUT /api/settings` | App/LLM settings |
@@ -309,6 +317,53 @@ Case-insensitive substring search over the markdown and URL of every stored page
 `q` needs 2–200 characters; `limit` is 1–200. Each hit: `job_id`, `index`, `url`, `created_at`,
 `in_content` (`0` when only the URL matched) and a `snippet` around the first match.
 
+### `PATCH /api/jobs/{id}`
+`{ "label": "Docs nightly" }` names a job (max 120 chars); an empty label clears it. Job rows from
+`GET /api/jobs` and `GET /api/jobs/{id}` carry `label`, `schedule_id` and `schedule_name`.
+
+### `GET /api/jobs/{id}/export.chunks.jsonl?max_chars=2000`
+One JSON object per line for every successful page: `id`, `url`, `title`, `heading` (the heading
+path, e.g. `"Guide > Install"`), `chunk` and `text`. Pages are split at headings, then long sections
+at paragraph breaks so no chunk exceeds `max_chars` (200–20,000). Uses the filtered (fit) markdown
+when the crawl produced it.
+
+### `GET /api/jobs/{id}/audit`
+`broken` (failed pages with up to 10 `referrers` that link to them and a `referrer_count`),
+`missing_title`, `missing_description`, `duplicate_titles` and `duplicate_content` (groups of
+`{ key, pages }`), and `thin_content` (pages under 100 words). Each list holds at most 100 entries;
+pages are `{ url, index }`.
+
+### `GET /api/jobs/{id}/compare/{other}`
+Matches pages of two jobs by URL (ignoring fragments and trailing slashes); the older job is `base`.
+Returns `added`, `removed`, `changed` (markdown differs, with `delta_chars`), `now_failing`,
+`now_ok` and an `unchanged` count.
+
+### `POST /api/jobs/cleanup`
+`{ "older_than_days": 30, "keep_named": true, "dry_run": false }` deletes completed, failed and
+cancelled jobs created before the cutoff, with their artifacts. `keep_named` spares jobs with a
+label; `dry_run` only counts. Returns `{ "count": n, "deleted": bool }`.
+
+### `GET /api/stats?days=14`
+`jobs`, `jobs_by_status`, `running`, `pages`, `pages_ok`, `activity` (one `{ day, ok, failed }`
+per local day, oldest first), `top_hosts` (8 most crawled hosts) and `storage_bytes` (the data
+directory on disk).
+
+---
+
+## Schedules
+
+A schedule re-runs a stored job's request every `interval_minutes` while the server is up (an
+in-process loop checks every 30 seconds; run a single server worker). If the previous run is
+still going, that slot is skipped. Each run is a normal job with `schedule_id` set.
+
+| Method | Path | Body / notes |
+|--------|------|--------------|
+| `GET` | `/api/schedules` | Each schedule with `last_job_id`, `last_status`, `last_run_at`, `last_error` |
+| `POST` | `/api/schedules` | `{ "job_id": "…", "interval_minutes": 1440 }` (5 min – 31 days); first run is one interval from now |
+| `PATCH` | `/api/schedules/{id}` | `{ "interval_minutes"?, "enabled"? }`; the next run is rescheduled from now |
+| `POST` | `/api/schedules/{id}/run` | Start a run now (409 while the last run is going) |
+| `DELETE` | `/api/schedules/{id}` | Stop repeating; past runs are kept |
+
 ---
 
 ## Schema library
@@ -350,7 +405,7 @@ Returns settings with the API token **masked** and a computed `llm_configured` f
 { "llm_provider": "openai/gpt-4o-mini", "llm_api_token": "********abcd",
   "llm_base_url": "", "llm_temperature": null, "llm_max_tokens": null,
   "default_crawl_config": null, "batch_options": null, "deep_options": null,
-  "llm_configured": true }
+  "webhook_url": "", "llm_configured": true }
 ```
 
 ### `PUT /api/settings`
@@ -367,5 +422,15 @@ Semantics:
 - Fields sent as `null`/omitted are **not** changed.
 - An **empty string** clears a value.
 - A token that starts with `********` (the masked placeholder) is treated as "keep existing".
+
+`webhook_url` must be an `http(s)://` URL (or empty to turn it off). When set, every job that
+finishes, including scheduled runs, sends a JSON `POST`:
+```json
+{ "event": "job.finished", "job_id": "…", "type": "deep", "name": "Docs nightly",
+  "status": "completed", "error": null, "target": "https://docs.example.com/",
+  "pages": 42, "total": 0, "created_at": 1764000000.0, "finished_at": 1764000060.0 }
+```
+Delivery failures are logged and never affect the job. `POST /api/settings/webhook/test` sends
+`{ "event": "test", … }` to the saved URL and returns 502 with the reason if it fails.
 
 Returns the same masked shape as `GET`. See [llm-integration.md](llm-integration.md).

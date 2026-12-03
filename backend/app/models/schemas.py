@@ -279,3 +279,24 @@ class SettingsIn(BaseModel):
     default_crawl_config: Optional[CrawlConfigPayload] = None
     batch_options: Optional[DispatcherOptions] = None
     deep_options: Optional[DeepCrawlOptions] = None
+    webhook_url: Optional[str] = Field(default=None, pattern=r"^(https?://\S+)?$")
+
+
+class JobPatch(BaseModel):
+    label: Optional[str] = Field(default=None, max_length=120)
+
+
+class CleanupRequest(BaseModel):
+    older_than_days: int = Field(ge=1, le=3650)
+    keep_named: bool = True
+    dry_run: bool = False
+
+
+class ScheduleIn(BaseModel):
+    job_id: str
+    interval_minutes: int = Field(ge=5, le=60 * 24 * 31)
+
+
+class SchedulePatch(BaseModel):
+    interval_minutes: Optional[int] = Field(default=None, ge=5, le=60 * 24 * 31)
+    enabled: Optional[bool] = None

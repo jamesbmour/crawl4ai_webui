@@ -47,6 +47,7 @@ _DEFAULTS: dict[str, Any] = {
     "default_crawl_config": None,
     "batch_options": None,
     "deep_options": None,
+    "webhook_url": "",
 }
 
 

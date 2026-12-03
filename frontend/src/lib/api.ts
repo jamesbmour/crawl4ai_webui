@@ -34,6 +34,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }).then(handle),
+  patch: (path: string, body: unknown) =>
+    fetch(`/api${path}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(handle),
   delete: (path: string) => fetch(`/api${path}`, { method: "DELETE" }).then(handle),
 };
 
@@ -64,6 +70,18 @@ export function isTerminalJobStatus(status?: string) {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
+/** Desktop notification for a crawl that ends while this tab is in the background
+ *  (permission is granted from Settings). */
+function notifyFinished(jobId: string, status: string) {
+  if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+  const notice = new Notification(`Crawl ${status}`, { body: `Job ${jobId}`, tag: jobId });
+  notice.onclick = () => {
+    window.focus();
+    window.location.hash = `#/jobs/${jobId}`;
+    notice.close();
+  };
+}
+
 /** Subscribe to a job's SSE stream. Returns an unsubscribe function. */
 export function streamJob(jobId: string, onEvent: (e: JobEvent) => void): () => void {
   const es = new EventSource(`/api/jobs/${jobId}/stream`);
@@ -71,6 +89,7 @@ export function streamJob(jobId: string, onEvent: (e: JobEvent) => void): () => 
     try {
       const event = JSON.parse(msg.data) as JobEvent;
       onEvent(event);
+      if (event.type === "status" && isTerminalJobStatus(event.status)) notifyFinished(jobId, event.status!);
       if (event.type === "error" || (event.type === "status" && isTerminalJobStatus(event.status))) {
         es.close();
       }

@@ -391,3 +391,140 @@ async def test_search_diff_and_exports(client):
     assert "'=HYPERLINK(1)" in (await client.get(f"{export}.csv")).text
     assert (await client.get(f"{export}.exe")).status_code == 422
     assert (await client.get(f"{export}.zip")).headers["content-type"] == "application/zip"
+
+
+async def _seed_run(storage, pages, label=None):
+    job_id = await storage.create_job("deep", {"url": "https://site.test/"})
+    for index, page in enumerate(pages):
+        await storage.add_result(job_id, index, {"index": index, **page})
+    await storage.update_job(job_id, status="completed", label=label)
+    return job_id
+
+
+@pytest.mark.asyncio
+async def test_rename_audit_compare_chunks_stats_cleanup(client):
+    from app.core import storage
+
+    body = "word " * 150
+    home = {"url": "https://site.test/", "success": True, "markdown": f"# Home\n{body}",
+            "metadata": {"title": "Home", "description": "Welcome"},
+            "links": {"internal": [{"href": "https://site.test/gone#top"}, {"href": "https://site.test/a/"}]}}
+    old = await _seed_run(storage, [
+        home,
+        {"url": "https://site.test/a", "success": True, "markdown": "short", "metadata": {"title": "Home"}},
+        {"url": "https://site.test/old", "success": True, "markdown": body},
+    ])
+    new = await _seed_run(storage, [
+        {**home, "markdown": f"# Home\n## Intro\n{body}\n\nmore"},
+        {"url": "https://site.test/a", "success": True, "markdown": "short", "metadata": {"title": "Home"}},
+        {"url": "https://site.test/gone", "success": False, "status_code": 404, "error_message": "HTTP 404"},
+    ])
+
+    r = await client.patch(f"/api/jobs/{new}", json={"label": "  Nightly docs  "})
+    assert r.json()["label"] == "Nightly docs"
+    assert (await client.patch("/api/jobs/missing", json={"label": "x"})).status_code == 404
+
+    audit = (await client.get(f"/api/jobs/{new}/audit")).json()
+    assert audit["broken"] == [{"url": "https://site.test/gone", "index": 2, "status_code": 404, "error": "HTTP 404",
+                                "referrers": ["https://site.test/"], "referrer_count": 1}]
+    assert [p["url"] for p in audit["missing_description"]] == ["https://site.test/a"]
+    assert [[p["index"] for p in g["pages"]] for g in audit["duplicate_titles"]] == [[0, 1]]
+    assert [p["url"] for p in audit["thin_content"]] == ["https://site.test/a"]
+
+    compare = (await client.get(f"/api/jobs/{new}/compare/{old}")).json()
+    assert (compare["base"]["id"], compare["target"]["id"]) == (old, new)
+    assert [p["url"] for p in compare["added"]] == ["https://site.test/gone"]
+    assert [p["url"] for p in compare["removed"]] == ["https://site.test/old"]
+    assert [p["url"] for p in compare["changed"]] == ["https://site.test/"]
+    assert compare["unchanged"] == 1
+
+    chunks = [json.loads(line) for line in (await client.get(f"/api/jobs/{new}/export.chunks.jsonl")).text.splitlines()]
+    assert {c["heading"] for c in chunks} == {"Home > Intro", ""}
+    assert chunks[0]["id"] == f"{new}-0-0" and chunks[0]["title"] == "Home"
+
+    stats = (await client.get("/api/stats")).json()
+    assert stats["pages"] >= 6 and len(stats["activity"]) == 14
+    assert stats["activity"][-1]["ok"] >= 5 and stats["storage_bytes"] > 0
+    assert {"host": "site.test", "pages": 6} in stats["top_hosts"] or stats["top_hosts"][0]["host"] == "site.test"
+
+    # Old enough to clean up: only the unnamed run goes, and only when not a dry run.
+    await storage.update_job(old, created_at=1.0)
+    await storage.update_job(new, created_at=1.0)
+    r = await client.post("/api/jobs/cleanup", json={"older_than_days": 30, "dry_run": True})
+    assert r.json() == {"count": 1, "deleted": False}
+    assert (await client.post("/api/jobs/cleanup", json={"older_than_days": 30})).json()["count"] == 1
+    assert (await client.get(f"/api/jobs/{old}")).status_code == 404
+    assert (await client.get(f"/api/jobs/{new}")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_schedules_rerun_jobs(client, monkeypatch):
+    from app.api import schedules
+    from app.core import storage
+
+    started = []
+
+    async def start_from_payload(job_type, payload):
+        job_id = await storage.create_job(job_type, payload)
+        started.append(job_id)
+        return job_id
+
+    monkeypatch.setattr(schedules, "start_from_payload", start_from_payload)
+    source = await storage.create_job("scrape", {"url": "https://site.test/pricing"})
+
+    r = await client.post("/api/schedules", json={"job_id": source, "interval_minutes": 60})
+    assert r.status_code == 200
+    schedule = r.json()
+    assert schedule["name"] == "https://site.test/pricing" and schedule["enabled"] is True
+    assert (await client.post("/api/schedules", json={"job_id": source, "interval_minutes": 1})).status_code == 422
+
+    await schedules.run_due(now=schedule["next_run_at"] - 1)
+    assert started == []
+    await schedules.run_due(now=schedule["next_run_at"])
+    assert len(started) == 1
+    job = (await client.get(f"/api/jobs/{started[0]}")).json()
+    assert (job["schedule_id"], job["schedule_name"]) == (schedule["id"], schedule["name"])
+    listed = next(s for s in (await client.get("/api/schedules")).json() if s["id"] == schedule["id"])
+    assert listed["last_job_id"] == started[0] and listed["next_run_at"] > schedule["next_run_at"]
+
+    r = await client.patch(f"/api/schedules/{schedule['id']}", json={"enabled": False})
+    assert r.json()["enabled"] is False
+    await schedules.run_due(now=listed["next_run_at"] + 10**6)
+    assert len(started) == 1
+    assert (await client.post(f"/api/schedules/{schedule['id']}/run")).json()["last_job_id"] == started[1]
+
+    assert (await client.delete(f"/api/schedules/{schedule['id']}")).status_code == 200
+    assert (await client.get(f"/api/jobs/{started[0]}")).json()["schedule_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_job_finished_webhook(client, monkeypatch):
+    from app.core import jobs, notify
+
+    assert (await client.put("/api/settings", json={"webhook_url": "ftp://nope"})).status_code == 422
+    sent = []
+    delivered = asyncio.Event()
+
+    async def post_webhook(url, body):
+        sent.append((url, body))
+        delivered.set()
+
+    monkeypatch.setattr(notify, "post_webhook", post_webhook)
+    await client.put("/api/settings", json={"webhook_url": "https://hooks.test/c4ai"})
+    try:
+        assert (await client.post("/api/settings/webhook/test")).json() == {"ok": True}
+        sent.clear()
+        delivered.clear()
+
+        async def runner(job_id, publish):
+            return None
+
+        job_id = await jobs.start_job("scrape", {"url": "https://site.test/"}, runner)
+        async with asyncio.timeout(2):
+            await delivered.wait()
+        url, body = sent[0]
+        assert url == "https://hooks.test/c4ai"
+        assert (body["job_id"], body["status"], body["target"]) == (job_id, "completed", "https://site.test/")
+    finally:
+        await client.put("/api/settings", json={"webhook_url": ""})
+    assert (await client.post("/api/settings/webhook/test")).status_code == 409

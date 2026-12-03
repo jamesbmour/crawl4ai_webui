@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Loader2, Save, Trash2 } from "lucide-react";
+import { Bell, Check, Loader2, Save, Send, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { ErrorBanner } from "../components/shared";
 import { JsonBlock } from "../components/JsonBlock";
@@ -144,6 +144,8 @@ export default function SettingsPage() {
         </button>
       </div>
 
+      <Notifications initialUrl={settings.webhook_url ?? ""} />
+
       <div className="card p-5 space-y-3">
         <h3 className="text-sm font-semibold text-zinc-200">Crawl presets</h3>
         <p className="text-xs text-zinc-400">
@@ -184,6 +186,81 @@ export default function SettingsPage() {
           This server executes arbitrary JavaScript in a browser and can read local files via file:// URLs. It binds to
           127.0.0.1 by default — do not expose it to untrusted networks.
         </p>
+      </div>
+    </div>
+  );
+}
+
+function Notifications({ initialUrl }: { initialUrl: string }) {
+  const [url, setUrl] = useState(initialUrl);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const supported = "Notification" in window;
+  const [permission, setPermission] = useState(supported ? Notification.permission : "denied");
+
+  const run = async (action: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await action();
+      setStatus(done);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="card p-5 space-y-4">
+      <h3 className="text-sm font-semibold text-zinc-200">Notifications</h3>
+      <div>
+        <label className="label" htmlFor="webhook-url">Webhook URL</label>
+        <input
+          id="webhook-url"
+          className="input font-mono"
+          inputMode="url"
+          placeholder="https://hooks.example.com/crawl-finished"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+        <p className="mt-1 text-xs text-zinc-400">
+          Receives a JSON POST when any job finishes, including scheduled runs: job id, name, status, target and page counts.
+          Leave empty to turn off.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={busy} onClick={() => run(() => api.put("/settings", { webhook_url: url.trim() }), "Webhook saved.")}>
+          <Save size={15} /> Save webhook
+        </button>
+        <button className="btn-secondary" disabled={busy || !initialUrl && !url.trim()}
+          onClick={() => run(async () => {
+            await api.put("/settings", { webhook_url: url.trim() });
+            await api.post("/settings/webhook/test");
+          }, "Test delivered.")}>
+          <Send size={15} /> Send test
+        </button>
+      </div>
+      {status && <p role="status" className="text-sm text-green-400">{status}</p>}
+      <ErrorBanner message={error} />
+
+      <div className="flex flex-wrap items-center gap-3 border-t border-surface-border pt-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm text-zinc-200">Desktop notifications</p>
+          <p className="text-xs text-zinc-400">
+            {!supported ? "This browser does not support notifications."
+              : permission === "granted" ? "On: crawls you start or watch in this browser notify you when they end while the tab is in the background."
+              : permission === "denied" ? "Blocked in this browser's site settings."
+              : "Get a notification when a crawl ends while this tab is in the background."}
+          </p>
+        </div>
+        {supported && permission === "default" && (
+          <button className="btn-secondary" onClick={() => Notification.requestPermission().then(setPermission)}>
+            <Bell size={15} /> Turn on
+          </button>
+        )}
       </div>
     </div>
   );

@@ -1,10 +1,13 @@
 """App settings endpoints (LLM provider config)."""
 from __future__ import annotations
 
-from fastapi import APIRouter
+import time
+
+from fastapi import APIRouter, HTTPException
 
 from ..core.mapping import REGEX_BUILTIN_KEYS
-from ..core.settings import public_settings, save_settings
+from ..core import notify
+from ..core.settings import load_settings, public_settings, save_settings
 from ..models.schemas import SettingsIn
 
 router = APIRouter()
@@ -26,6 +29,18 @@ async def put_settings(body: SettingsIn):
         update.pop("llm_api_token")
     save_settings(update)
     return public_settings()
+
+
+@router.post("/settings/webhook/test")
+async def test_webhook():
+    url = load_settings().get("webhook_url")
+    if not url:
+        raise HTTPException(409, "Save a webhook URL first")
+    try:
+        await notify.post_webhook(url, {"event": "test", "message": "Crawl4AI Studio webhook test", "sent_at": time.time()})
+    except Exception as exc:  # noqa: BLE001 — report any delivery failure to the UI
+        raise HTTPException(502, f"Webhook failed: {exc}") from exc
+    return {"ok": True}
 
 
 @router.get("/meta")

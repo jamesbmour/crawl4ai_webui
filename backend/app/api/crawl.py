@@ -96,3 +96,21 @@ async def start_adaptive(req: AdaptiveRequest) -> dict[str, str]:
         "adaptive", req.model_dump(mode="json"), make_adaptive_runner(req)
     )
     return {"job_id": job_id}
+
+
+_STARTERS = {
+    "scrape": (CrawlRequest, start_crawl),
+    "batch": (BatchCrawlRequest, start_batch),
+    "deep": (DeepCrawlRequest, start_deep),
+    "adaptive": (AdaptiveRequest, start_adaptive),
+}
+
+
+def can_restart(job_type: str) -> bool:
+    return job_type in _STARTERS
+
+
+async def start_from_payload(job_type: str, payload: dict[str, Any]) -> str:
+    """Start a new job from a stored job's type and request payload."""
+    model, start = _STARTERS[job_type]
+    return (await start(model.model_validate(payload)))["job_id"]

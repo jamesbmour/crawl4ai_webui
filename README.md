@@ -42,11 +42,19 @@
 - **Formats**: markdown (raw + filtered), cleaned/raw HTML, links, media, tables, metadata (OG, Twitter, JSON-LD)
 - **Capture**: screenshots (full page, viewport, element), PDF, MHTML, network and console logs, SSL cert details
 - **Ask interface**: RAG-style Q&A over any page or finished job (`POST /api/ask`)
-- **Library**: full-text search across every stored page, change detection against the previous crawl of a URL, and whole-job export as ZIP, Markdown, JSON Lines or CSV
+- **Library**: full-text search across every stored page, change detection against the previous crawl of a URL, and whole-job export as ZIP, Markdown, JSON Lines, CSV or heading-aware RAG chunks
+
+### Monitoring and workspace
+
+- **Schedules**: repeat any crawl hourly, daily or weekly, then **compare runs** to see pages added, gone, changed or newly failing
+- **Site audit**: broken pages with the pages that link to them, missing titles and descriptions, duplicate titles and content, thin pages
+- **Notifications**: a webhook `POST` when any job finishes, plus desktop notifications in the browser
+- **Overview**: job and page totals, success rate, 14-day activity, most crawled sites, storage used, and cleanup of old jobs
+- **Job tools**: name jobs, open a job's URL and settings back in its crawl form, copy its request as cURL or a Python script
 
 ### UI pages
 
-`/` scrape · `/batch` · `/deep` · `/discovery` · `/extraction` · `/adaptive` · `/ask` · `/jobs` · `/search` · `/settings`
+`/` scrape · `/batch` · `/deep` · `/discovery` · `/extraction` · `/adaptive` · `/ask` · `/overview` · `/jobs` · `/schedules` · `/search` · `/settings`
 
 ## Quick Start
 
@@ -162,10 +170,15 @@ Interactive docs at `/docs` (Swagger) and `/redoc` while the server runs. Full d
 | `DELETE` | `/api/jobs/{id}` | Delete a job |
 | `GET` | `/api/jobs/{id}/artifacts/{index}/{name}` | Download an artifact |
 | `GET` | `/api/jobs/{id}/export.zip` | Export the whole job |
+| `GET` | `/api/jobs/{id}/audit` · `/compare/{other}` | Site audit · run comparison |
+| `PATCH` | `/api/jobs/{id}` | Name a job |
+| `POST` | `/api/jobs/cleanup` | Delete old finished jobs |
+
+**Schedules** — `GET`/`POST /api/schedules`, `PATCH`/`DELETE /api/schedules/{id}`, `POST /api/schedules/{id}/run`
 
 **Library** — `GET`/`POST /api/schemas`, `GET`/`PUT`/`DELETE /api/schemas/{id}`, and the same set for `/api/profiles`
 
-**Other** — `POST /api/schema/generate`, `GET`/`PUT /api/settings`, `GET /api/meta`, `GET /api/health`
+**Other** — `GET /api/stats`, `POST /api/schema/generate`, `GET`/`PUT /api/settings`, `POST /api/settings/webhook/test`, `GET /api/meta`, `GET /api/health`
 
 ## Configuration
 

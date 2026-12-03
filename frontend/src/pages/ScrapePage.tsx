@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ArrowUpRight, FileText, Globe, Loader2, Play, SlidersHorizontal } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { prune } from "../lib/api";
 import { CRAWL4AI_DOCS_URL } from "../lib/config";
 import { ConfigPanel } from "../components/ConfigPanel";
@@ -10,7 +10,8 @@ import { useCrawlSettings } from "../components/useCrawlSettings";
 import { useJob } from "../components/useJob";
 
 export default function ScrapePage() {
-  const [url, setUrl] = useState(CRAWL4AI_DOCS_URL);
+  const location = useLocation();
+  const [url, setUrl] = useState<string>(() => (location.state as { url?: string } | null)?.url ?? CRAWL4AI_DOCS_URL);
   const { settings, ready } = useCrawlSettings();
   const [startError, setStartError] = useState<string | null>(null);
   const settingsRef = useRef<HTMLElement>(null);

@@ -12,7 +12,7 @@ import time
 import traceback
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
-from . import storage
+from . import notify, storage
 
 # job_id -> running task
 _tasks: dict[str, asyncio.Task] = {}
@@ -21,6 +21,8 @@ _subscribers: dict[str, list[asyncio.Queue]] = {}
 # job_id -> buffered events (replayed to late subscribers of running jobs)
 _event_buffer: dict[str, list[dict[str, Any]]] = {}
 EVENT_BUFFER_MAX = 500
+# Fire-and-forget tasks (webhooks) need a reference until they finish.
+_background: set[asyncio.Task] = set()
 
 JobRunner = Callable[[str, Callable[[str, dict[str, Any]], Awaitable[None]]], Awaitable[None]]
 
@@ -59,6 +61,9 @@ async def start_job(job_type: str, payload: dict[str, Any], runner: JobRunner, t
             await publish(job_id, "status", {"status": "failed", "error": str(exc)})
         finally:
             _tasks.pop(job_id, None)
+            notice = asyncio.create_task(notify.job_finished(job_id))
+            _background.add(notice)
+            notice.add_done_callback(_background.discard)
             # Drop the event buffer after a grace period so late SSE
             # subscribers can still replay; runs outside this (possibly
             # cancelled) task so cleanup always happens.
@@ -80,6 +85,10 @@ async def cancel_job(job_id: str, *, wait: bool = False) -> bool:
             await asyncio.shield(asyncio.gather(task, return_exceptions=True))
         return True
     return False
+
+
+def running_count() -> int:
+    return sum(not task.done() for task in _tasks.values())
 
 
 def is_running(job_id: str) -> bool:
